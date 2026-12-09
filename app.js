@@ -8,7 +8,7 @@
   const D = window.TW_DATA;
   const Sfx = window.TW_SFX;
   const DESKTOP = window.typingWidget || null;
-  const APP_VERSION = '2.1.0';
+  const APP_VERSION = '2.3.0';
 
   const $ = function (id) { return document.getElementById(id); };
   const CH = function (t) { return Array.from(String(t)); };
@@ -22,8 +22,8 @@
   const KEY = 'studytype_open_v2_k91f';
 
   const DEFAULTS = {
-    v: 2,
-    settings: { theme: 'cream', sound: true, opacity: 100, font: 'm' },
+    v: 3,
+    settings: { theme: 'cream', sound: true, opacity: 100, font: 'm', goalCpm: 0, payPerChar: 10 },
     stats: {
       seconds: 0, chars: 0, judged: 0, correct: 0, sentences: 0,
       days: {}, bestCpm: 0, bestAcc: 0, modeBest: {},
@@ -31,7 +31,10 @@
     },
     rainSet: 'daily',
     words: [],      /* ['용어', ...] */
-    myQuotes: []    /* { id, text, source } */
+    myQuotes: [],   /* { id, text, source } */
+    favs: [],       /* 즐겨찾기한 문장 지문(qid) */
+    practice: { days: {} },   /* 'YYYY-MM-DD': { sentences, words } — 연속 출석 계산용 */
+    earn: { total: 0, days: {} }   /* 가상 원고료 — 총액과 날짜별 적립액 */
   };
 
   const uid = function (p) { return p + now().toString(36) + Math.random().toString(36).slice(2, 5); };
@@ -60,6 +63,14 @@
     /* 전공 연습을 걷어 낸 뒤라 예전 저장값에 남아 있던 과목·문장은 그냥 버립니다 */
     s.words = Array.isArray(raw.words) ? raw.words.filter(function (w) { return typeof w === 'string' && w.trim(); }) : [];
     s.myQuotes = Array.isArray(raw.myQuotes) ? raw.myQuotes.filter(function (q) { return q && q.text; }) : [];
+    s.favs = Array.isArray(raw.favs) ? raw.favs.filter(function (f) { return typeof f === 'string' && f; }) : [];
+    s.practice = { days: (raw.practice && raw.practice.days && typeof raw.practice.days === 'object') ? raw.practice.days : {} };
+    s.settings.goalCpm = Number(s.settings.goalCpm) || 0;
+    s.settings.payPerChar = [5, 10, 20, 50].indexOf(Number(s.settings.payPerChar)) >= 0 ? Number(s.settings.payPerChar) : 10;
+    s.earn = {
+      total: Math.max(0, Number(raw.earn && raw.earn.total) || 0),
+      days: (raw.earn && raw.earn.days && typeof raw.earn.days === 'object') ? raw.earn.days : {}
+    };
     return s;
   }
 
@@ -109,7 +120,7 @@
 
   /* ── 테마 · 설정 ─────────────────────────────────── */
   const THEMES = ['cream', 'midnight', 'sage'];
-  const THEME_NAME = { cream: '포근 크림', midnight: '미드나잇 다크', sage: '세이지 그린' };
+  const THEME_NAME = { cream: '크림', midnight: '밤하늘', sage: '포근 민트' };
 
   function applyTheme(t) {
     if (THEMES.indexOf(t) < 0) t = 'cream';
@@ -241,24 +252,209 @@
     }
   };
 
+  /* 문장 지문 — 같은 문장인지 알아보는 짧은 열쇠.
+     문장 순서가 바뀌거나 새 문장이 앞에 끼어도 즐겨찾기가 따라갑니다. */
+  function qid(text) {
+    const t = String(text || '');
+    let h = 0;
+    for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+    return 'q' + Math.abs(h).toString(36);
+  }
+
+  function isFav(fid) { return (state.favs || []).indexOf(fid) >= 0; }
+
+  /* 담으면 true, 빼면 false */
+  function toggleFav(fid) {
+    if (!fid) return false;
+    state.favs = state.favs || [];
+    const i = state.favs.indexOf(fid);
+    if (i >= 0) { state.favs.splice(i, 1); save(true); return false; }
+    state.favs.push(fid);
+    save(true);
+    return true;
+  }
+
   function quotePool(filter) {
     const all = D.QUOTES.map(function (q, i) {
-      return { text: q.text, source: q.source, mine: false, id: 'bq' + i };
+      return {
+        text: q.text, source: q.source, mine: false, id: 'bq' + i, fid: qid(q.text),
+        cat: q.category || (q.source === '포근 문장' ? 'healing' : 'quote')
+      };
     });
     const mine = (state.myQuotes || []).map(function (q) {
-      return { text: q.text, source: q.source || '내 문장', mine: true, id: q.id };
+      return { text: q.text, source: q.source || '내 문장', mine: true, id: q.id, fid: qid(q.text), cat: 'mine', url: q.url || '' };
     });
     if (filter === 'mine') return mine;
-    if (filter === 'warm') return all.filter(function (q) { return q.source === '포근 문장'; });
-    if (filter === 'quote') return all.filter(function (q) { return q.source !== '포근 문장'; });
+    if (filter === 'warm') return all.filter(function (q) { return q.cat === 'healing'; });
+    if (filter === 'quote') return all.filter(function (q) { return q.cat !== 'healing'; });
+    if (filter === 'fav') return all.concat(mine).filter(function (q) { return isFav(q.fid); });
     return all.concat(mine);
+  }
+
+  /* 고른 목록이 비었을 때 대신 띄우는 안내 문장 */
+  function emptyPoolText() {
+    if (ui.quoteFilter === 'fav') return '아직 즐겨찾기한 문장이 없어요. 문장 옆 ☆를 눌러 담아 보세요.';
+    return '아직 담은 문장이 없어요. 위의 ＋ 내 문장으로 하나 추가해 볼까요?';
+  }
+
+  /* ── 연속 출석 · 오늘의 문장 · 목표 타수 ─────────── */
+  /* 오늘 무엇을 했는지 날짜별로 남깁니다 (연속 출석 계산용) */
+  function markPractice(kind) {
+    state.practice = state.practice || { days: {} };
+    state.practice.days = state.practice.days || {};
+    const k = dayKey();
+    const d = state.practice.days[k] || (state.practice.days[k] = { sentences: 0, words: 0 });
+    if (kind === 'words') d.words = (d.words || 0) + 1;
+    else d.sentences = (d.sentences || 0) + 1;
+    save();
+    updateStreakUI();
+  }
+
+  /* 오늘(아직 안 칠었으면 어제)부터 거슬러 올라가며 연속으로 연습한 날 수 */
+  function streakInfo() {
+    const days = (state.practice && state.practice.days) || {};
+    const has = function (k) {
+      const d = days[k];
+      return !!d && ((d.sentences || 0) + (d.words || 0)) > 0;
+    };
+    let n = 0;
+    const cursor = new Date();
+    if (!has(dayKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+    while (has(dayKey(cursor))) {
+      n++;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    const t = days[dayKey()] || { sentences: 0, words: 0 };
+    return { streak: n, sentences: t.sentences || 0, words: t.words || 0 };
+  }
+
+  function updateStreakUI() {
+    const info = streakInfo();
+    const fire = $('streakFire');
+    const days = $('streakDays');
+    const today = $('streakToday');
+    if (fire) fire.classList.toggle('off', info.streak === 0);
+    if (days) days.textContent = info.streak > 0 ? info.streak + '일 연속' : '오늘부터 시작';
+    if (today) today.textContent = '오늘 문장 ' + info.sentences + ' · 단어 ' + info.words;
+  }
+
+  /* 날짜(YYYY-MM-DD)를 씨앗으로 골라 매일 같은 문장이 나오고, 날이 바뀌면 바뀝니다.
+     힐링 문장과 명언에서 하나씩, 서로 다른 씨앗을 써서 뽑습니다. */
+  function hashSeed(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+    return Math.abs(h);
+  }
+
+  function pickDaily(cat) {
+    const pool = D.QUOTES.filter(function (q) {
+      const c = q.category || (q.source === '포근 문장' ? 'healing' : 'quote');
+      return cat === 'healing' ? c === 'healing' : c !== 'healing';
+    });
+    if (!pool.length) return null;
+    const q = pool[hashSeed(dayKey() + ':' + cat) % pool.length];
+    return { text: q.text, source: q.source, fid: qid(q.text) };
+  }
+
+  function renderDaily() {
+    const heal = pickDaily('healing');
+    const quote = pickDaily('quote');
+    const date = $('dcDate');
+    if (date) {
+      const d = new Date();
+      const w = ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+      date.textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + w + '요일';
+    }
+    const pair = [['dqHeal', 'dqHealText', heal], ['dqQuote', 'dqQuoteText', quote]];
+    pair.forEach(function (p) {
+      const row = $(p[0]);
+      const el = $(p[1]);
+      if (el) el.textContent = p[2] ? p[2].text : '문장을 준비하지 못했어요';
+      if (row) row.title = p[2] ? p[2].text + ' — ' + p[2].source : '';
+    });
+  }
+
+  /* 오늘의 추천(힐링 문장 또는 명언)부터 바로 연습 */
+  function practiceDaily(cat) {
+    switchView('quote');
+    const pick = pickDaily(cat === 'healing' ? 'healing' : 'quote');
+    if (!pick) { toast('연습할 문장이 없어요'); return; }
+    ui.quoteFilter = cat === 'healing' ? 'warm' : 'quote';
+    syncSeg($('qFilter'), 'filter', ui.quoteFilter);
+    buildQueue('quote', true);
+    const idx = sess.quote.items.findIndex(function (x) { return x.fid === pick.fid; });
+    if (idx >= 0) {
+      sess.quote.index = idx;
+      loadSentence('quote');
+    }
+    focusTypingSoon();
+    toast(cat === 'healing' ? '오늘의 힐링 문장으로 연습해요' : '오늘의 명언으로 연습해요');
+  }
+
+  /* ── 가상 원고료 ─────────────────────────────────── */
+  /* 글자 수 × 글자당 단가 × 속도 배율 + 완료/목표 보너스. 실제 돈이 아니라 연습을 재미있게 만드는 숫자예요. */
+  const PAY = { sentenceBonus: 120, goalBonus: 200 };
+
+  function payPerChar() {
+    const n = Number(state.settings.payPerChar);
+    return [5, 10, 20, 50].indexOf(n) >= 0 ? n : 10;
+  }
+
+  function speedMul(cpm) {
+    if (cpm >= 450) return 3;
+    if (cpm >= 350) return 2;
+    if (cpm >= 250) return 1.5;
+    if (cpm >= 150) return 1.2;
+    return 1;
+  }
+
+  function payRound(n) { return Math.max(0, Math.round((Number(n) || 0) / 10) * 10); }
+
+  function won(n) { return '₩' + Math.round(Number(n) || 0).toLocaleString('ko-KR'); }
+
+  function addEarn(n) {
+    n = Math.round(Number(n) || 0);
+    if (n <= 0) return 0;
+    state.earn = state.earn || { total: 0, days: {} };
+    state.earn.days = state.earn.days || {};
+    const k = dayKey();
+    state.earn.total = (state.earn.total || 0) + n;
+    state.earn.days[k] = (state.earn.days[k] || 0) + n;
+    save();
+    updateEarnUI();
+    return n;
+  }
+
+  function updateEarnUI() {
+    const days = (state.earn && state.earn.days) || {};
+    const today = days[dayKey()] || 0;
+    const total = (state.earn && state.earn.total) || 0;
+    const chip = $('earnChip');
+    if (chip) chip.textContent = '오늘 ' + won(today) + ' · 누적 ' + won(total);
+    const a = $('stEarnToday');
+    if (a) a.textContent = won(today);
+    const b = $('stEarnTotal');
+    if (b) b.textContent = won(total);
+    const s = $('stStreak');
+    if (s) s.textContent = streakInfo().streak + '일';
+  }
+
+  /* 목표 타수 — 정해 두면 그 타수 이상으로 문장을 마쳤을 때 배지로 알려 줍니다 */
+  function applyGoal(v) {
+    const n = Math.max(0, Number(v) || 0);
+    state.settings.goalCpm = n;
+    const sel = $('qGoal');
+    if (sel) sel.value = String(n);
+    const chip = $('streakGoal');
+    if (chip) { chip.hidden = !n; chip.textContent = '🎯 ' + n + '타'; }
+    save();
   }
 
   function buildQueue(kind, reset) {
     const s = sess[kind];
     s.items = quotePool(ui.quoteFilter);
     if (!s.items.length) {
-      s.items = [{ text: '아직 담은 문장이 없어요. 위의 ＋ 내 문장으로 하나 추가해 볼까요?', source: 'StudyType', mine: false, empty: true }];
+      s.items = [{ text: emptyPoolText(), source: 'StudyType', mine: false, empty: true }];
     }
     if (reset) s.index = 0;
     if (s.index >= s.items.length) s.index = 0;
@@ -323,8 +519,38 @@
     $(c.meta).textContent = item.source || '포근 문장';
     $(c.count).textContent = (s.index + 1) + ' / ' + s.items.length;
     renderOwnEditBtn(item);
+    renderFavChip(item);
+    renderLinkChip(item);
     renderTyped(kind);
     updateHint();
+  }
+
+  /* 내가 넣은 문장에 출처 링크가 있으면 연습 화면에서 바로 열 수 있게 보여 줍니다 */
+  function renderLinkChip(item) {
+    const a = $('qLink');
+    if (!a) return;
+    const url = item && item.url && /^https?:\/\//i.test(item.url) ? item.url : '';
+    a.hidden = !url;
+    if (url) {
+      a.href = url;
+      a.textContent = '🔗 ' + (item.source && item.source !== '내 문장' ? item.source : '출처');
+      a.title = url;
+    } else {
+      a.removeAttribute('href');
+    }
+  }
+
+  /* 문장 옆 ☆/⭐ — 즐겨찾기 상태를 보여 주고 바꿉니다 */
+  function renderFavChip(item) {
+    const b = $('qFav');
+    if (!b) return;
+    const usable = !!(item && item.fid && !item.empty);
+    const on = usable && isFav(item.fid);
+    b.textContent = on ? '⭐' : '☆';
+    b.classList.toggle('on', on);
+    b.disabled = !usable;
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.title = on ? '즐겨찾기 해제' : '즐겨찾기에 담기';
   }
 
   function renderOwnEditBtn(item) {
@@ -491,12 +717,20 @@
     if (m.cpm > mb.cpm) mb.cpm = m.cpm;
     if (m.acc > mb.acc && s.judged >= 10) mb.acc = m.acc;
     st.modeBest[kind] = mb;
+    markPractice('sentences');
     save();
 
     const emoji = m.acc >= 97 ? '🌷' : (m.acc >= 90 ? '🍀' : '🌱');
+    const goal = state.settings.goalCpm || 0;
+    const goalHit = goal > 0 && m.cpm >= goal;
+    const pay = payRound(CH(s.target).length * payPerChar() * speedMul(m.cpm)) +
+      PAY.sentenceBonus + (goalHit ? PAY.goalBonus : 0);
+    addEarn(pay);
     $(c.done).hidden = false;
-    $(c.done).querySelector('.done-emoji').textContent = emoji;
-    $(c.doneText).innerHTML = '문장 완성! <span>· ' + m.elapsed.toFixed(1) + '초 · ' + m.cpm + '타/분 · 정확도 ' + m.acc + '%</span>';
+    $(c.done).querySelector('.done-emoji').textContent = goalHit ? '🏅' : emoji;
+    $(c.doneText).innerHTML = '문장 완성! <span>· ' + m.elapsed.toFixed(1) + '초 · ' + m.cpm + '타/분 · 정확도 ' + m.acc + '% · 💰 +' + won(pay) + '</span>' +
+      (goalHit ? ' <b class="goal-badge">🏅 목표 ' + goal + '타 달성!</b>' : '');
+    if (goalHit) { toast('🏅 목표 ' + goal + '타/분 달성!'); Sfx.good(); }
     updateChrome();
 
     s.nextTimer = setTimeout(function () { nextSentence(kind); }, 2600);
@@ -675,9 +909,9 @@
 
   /* ── 산성비 ──────────────────────────────────────── */
   const DIFF = {
-    slow: { interval: 1250, speed: 30, max: 8, name: '느림' },
-    normal: { interval: 900, speed: 44, max: 11, name: '보통' },
-    fast: { interval: 620, speed: 60, max: 14, name: '빠름' }
+    slow: { interval: 1250, speed: 30, max: 8, name: '느림', pay: 1 },
+    normal: { interval: 900, speed: 44, max: 11, name: '보통', pay: 1.2 },
+    fast: { interval: 620, speed: 60, max: 14, name: '빠름', pay: 1.5 }
   };
 
   const rain = {
@@ -878,11 +1112,14 @@
       $('score').textContent = String(rain.score);
       updateCombo();
       Sfx.clear(rain.combo);
+      markPractice('words');
+      const pay = payRound(CH(w.text).length * payPerChar() * rainCfg().pay + Math.min(60, rain.combo * 4));
+      addEarn(pay);
       if (el) {
         el.style.setProperty('--y', w.y.toFixed(1) + 'px');
         el.classList.add('pop');
         setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 330);
-        floatScore(w.x, w.y, '+' + gain);
+        floatScore(w.x, w.y, '+' + gain + ' · ' + won(pay));
       }
       rain.words.splice(idx, 1);
     } else {
@@ -1100,6 +1337,8 @@
     });
     $('brandSub').textContent = VIEW_SUB[view] || '';
     if (view === 'quote') {
+      renderDaily();
+      updateStreakUI();
       if (!sess[view].target) buildQueue(view, true);
       focusTypingSoon();
     }
@@ -1136,6 +1375,7 @@
     $('stRainSlow').textContent = String(st.rain.slow || 0);
     $('stRainNormal').textContent = String(st.rain.normal || 0);
     $('stRainFast').textContent = String(st.rain.fast || 0);
+    updateEarnUI();
 
     const week = $('stWeek');
     week.innerHTML = '';
@@ -1240,38 +1480,143 @@
     el.hidden = false;
   }
 
-  /* ── 내 문장(힐링) 추가·편집 ─────────────────────── */
+  /* ── 내 문장(힐링·명언) 추가·편집 ─────────────────
+     한 문장씩 넣거나, 긴 글을 붙여넣어 문장 단위로 나눠 담고,
+     출처 링크를 같이 저장해 연습 화면에서 바로 열 수 있습니다. */
   function openQuoteModal(item) {
     const id = item && item.mine && !item.empty ? item.id : null;
     modal.quoteId = id;
     const rec = id ? (state.myQuotes || []).find(function (q) { return q.id === id; }) : null;
     $('qModalTitle').textContent = rec ? '내 문장 고치기' : '내 문장 추가';
     $('qModalDesc').textContent = rec
-      ? '문장을 다듬거나 출처를 바꿀 수 있어요.'
-      : '따라 치고 싶은 문장을 적어 주세요. 이 브라우저에만 저장돼요.';
+      ? '문장을 다듬거나 출처·링크를 바꿀 수 있어요.'
+      : '따라 치고 싶은 문장을 적어 주세요. 긴 글을 붙여넣으면 문장 단위로 나눠 담아요.';
     $('qModalText').value = rec ? rec.text : '';
     $('qModalSource').value = rec ? (rec.source || '') : '';
+    $('qModalUrl').value = rec ? (rec.url || '') : '';
+    $('qModalSplit').checked = !rec;
+    $('qModalSplit').disabled = !!rec;
     $('qModalDelete').hidden = !rec;
     $('qModalWarn').hidden = true;
+    $('qModalNote').hidden = true;
+    $('qModalFetch').disabled = false;
+    $('qModalFetch').textContent = '🔗 링크에서 글 불러오기';
     openDialog('qModal');
   }
 
+  /* 긴 글 → 문장 목록. 줄바꿈과 마침표·물음표·느낌표 기준으로 나눕니다. */
+  function splitSentences(text) {
+    const out = [];
+    String(text || '').split(/\r?\n+/).forEach(function (line) {
+      const t = line.trim();
+      if (!t) return;
+      const parts = t.match(/[^.?!。？！]+[.?!。？！]*/g) || [t];
+      parts.forEach(function (p) {
+        const s = p.trim();
+        if (s.length >= 2) out.push(s.slice(0, 220));
+      });
+    });
+    /* 같은 문장이 두 번 들어가지 않게 */
+    const seen = {};
+    return out.filter(function (s) { if (seen[s]) return false; seen[s] = 1; return true; });
+  }
+
+  function showNote(msg, bad) {
+    const el = $('qModalNote');
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    el.classList.toggle('bad', !!bad);
+  }
+
   function saveQuoteModal() {
-    const text = ($('qModalText').value || '').trim();
-    if (text.length < 2) { showWarn('qModalWarn', '두 글자 이상 적어 주세요.'); return; }
+    const raw = ($('qModalText').value || '').trim();
+    if (raw.length < 2) { showWarn('qModalWarn', '두 글자 이상 적어 주세요.'); return; }
     const source = ($('qModalSource').value || '').trim() || '내 문장';
+    let url = ($('qModalUrl').value || '').trim();
+    if (url && !/^https?:\/\//i.test(url)) {
+      if (/^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(url)) url = 'https://' + url;
+      else { showWarn('qModalWarn', '링크는 https:// 주소로 넣어 주세요.'); return; }
+    }
+    const split = !modal.quoteId && $('qModalSplit').checked;
+    const list = split ? splitSentences(raw) : [raw];
+    if (!list.length) { showWarn('qModalWarn', '두 글자 이상 적어 주세요.'); return; }
+
     if (modal.quoteId) {
       const rec = (state.myQuotes || []).find(function (q) { return q.id === modal.quoteId; });
-      if (rec) { rec.text = text; rec.source = source; }
-    } else {
-      state.myQuotes.push({ id: uid('q'), text: text, source: source });
+      if (rec) { rec.text = list[0]; rec.source = source; rec.url = url; }
+      save(true);
+      buildQueue('quote', true);
+      toast('문장을 고쳤어요');
+      closeModal();
+      return;
     }
+
+    state.myQuotes = state.myQuotes || [];
+    list.forEach(function (t) {
+      state.myQuotes.push({ id: uid('q'), text: t, source: source, url: url });
+    });
     save(true);
     ui.quoteFilter = 'mine';
     syncSeg($('qFilter'), 'filter', 'mine');
     buildQueue('quote', true);
-    toast(modal.quoteId ? '문장을 고쳤어요' : '내 문장에 담았어요');
+    toast(list.length > 1 ? list.length + '문장을 담았어요' : '내 문장에 담았어요');
     closeModal();
+  }
+
+  /* r.jina.ai 가 앞에 붙이는 머리말(Title:·URL Source:)과 마크다운 기호를 걷어 냅니다 */
+  function cleanFetched(txt) {
+    return String(txt || '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .split(/\r?\n/)
+      .filter(function (l) { return !/^(Title:|URL Source:|Published Time:|Markdown Content:|Warning:)/i.test(l.trim()); })
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
+  /* r.jina.ai 로 링크 본문을 텍스트로 받아 옵니다. 막혔거나 네트워크가 없으면 직접 붙여넣도록 안내만 합니다. */
+  function fetchFromLink() {
+    let url = ($('qModalUrl').value || '').trim();
+    if (!url) { showNote('먼저 링크 칸에 주소를 넣어 주세요.', true); return; }
+    if (!/^https?:\/\//i.test(url)) {
+      if (/^[\w.-]+\.[a-z]{2,}(\/|$)/i.test(url)) url = 'https://' + url;
+      else { showNote('https:// 로 시작하는 주소를 넣어 주세요.', true); return; }
+    }
+    const btn = $('qModalFetch');
+    btn.disabled = true;
+    btn.textContent = '불러오는 중...';
+    showNote('링크에서 글을 불러오고 있어요…');
+    const endpoint = 'https://r.jina.ai/' + url;
+    const done = function (ok, payload) {
+      btn.disabled = false;
+      btn.textContent = '🔗 링크에서 글 불러오기';
+      if (!ok) {
+        showNote('이 링크는 사이트 보안상 직접 열 수 없어요. 글자를 복사해 아래 칸에 붙여넣어 주세요.', true);
+        return;
+      }
+      const text = cleanFetched(payload);
+      if (!text) {
+        showNote('링크에서 글을 찾지 못했어요. 글자를 복사해 붙여넣어 주세요.', true);
+        return;
+      }
+      $('qModalText').value = text.slice(0, 4000);
+      if (!$('qModalSource').value) {
+        try { $('qModalSource').value = new URL(url).hostname.replace(/^www\./, '').slice(0, 40); } catch (e) {}
+      }
+      showNote('글을 불러왔어요. 필요 없는 부분은 지우고 저장해 주세요.');
+    };
+    let timer = 0;
+    const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    timer = setTimeout(function () { if (controller) controller.abort(); }, 12000);
+    fetch(endpoint, controller ? { signal: controller.signal } : undefined)
+      .then(function (res) {
+        if (!res.ok) throw new Error('bad status ' + res.status);
+        return res.text();
+      })
+      .then(function (txt) { clearTimeout(timer); done(true, txt); })
+      .catch(function () { clearTimeout(timer); done(false); });
   }
 
   function deleteQuoteItem() {
@@ -1401,6 +1746,11 @@
           buildQueue('quote', true);
           refreshManage();
           refreshRainIntro();
+          renderDaily();
+          updateStreakUI();
+          applyGoal(state.settings.goalCpm || 0);
+          $('payRate').value = String(payPerChar());
+          updateEarnUI();
           renderStats();
           updateChrome();
           toast('데이터를 가져왔어요');
@@ -1486,10 +1836,17 @@
       b.addEventListener('click', function () { applyFont(b.dataset.font); });
     });
     $('soundToggle').addEventListener('change', function (e) { applySound(e.target.checked); });
+    $('payRate').addEventListener('change', function (e) {
+      state.settings.payPerChar = Number(e.target.value) || 10;
+      save();
+      toast('글자당 ' + payPerChar() + '원으로 바꿨어요');
+    });
     $('resetStats').addEventListener('click', function () {
       state.stats = JSON.parse(JSON.stringify(DEFAULTS.stats));
+      state.practice = { days: {} };
       save(true);
       renderStats();
+      updateStreakUI();
       $('rainBest').textContent = '0';
       toast('타자 기록을 지웠어요');
     });
@@ -1548,6 +1905,26 @@
     });
     $('qAdd').addEventListener('click', function () { openQuoteModal(null); });
     $('qSkip').addEventListener('click', function () { nextSentence('quote'); });
+    $('qFav').addEventListener('click', function (e) {
+      e.stopPropagation();
+      const item = sess.quote.items[sess.quote.index];
+      if (!item || item.empty) return;
+      const nowFav = toggleFav(item.fid);
+      renderFavChip(item);
+      toast(nowFav ? '⭐ 즐겨찾기에 담았어요' : '즐겨찾기에서 뺐어요');
+      if (ui.quoteFilter === 'fav') {
+        const fid = item.fid;
+        buildQueue('quote', true);
+        const idx = sess.quote.items.findIndex(function (x) { return x.fid === fid; });
+        if (idx >= 0) { sess.quote.index = idx; loadSentence('quote'); }
+      }
+    });
+    $('qGoal').addEventListener('change', function (e) {
+      applyGoal(e.target.value);
+      toast(state.settings.goalCpm ? '🎯 목표 ' + state.settings.goalCpm + '타/분' : '목표 없이 연습해요');
+    });
+    $('dqHeal').addEventListener('click', function () { practiceDaily('healing'); });
+    $('dqQuote').addEventListener('click', function () { practiceDaily('quote'); });
     $('qNext').addEventListener('click', function () { nextSentence('quote'); });
     $('qPad').addEventListener('mousedown', function (e) {
       if (e.target.closest('button')) return;
@@ -1559,6 +1936,7 @@
     $('qModalCancel').addEventListener('click', closeModal);
     $('qModalSave').addEventListener('click', saveQuoteModal);
     $('qModalDelete').addEventListener('click', deleteQuoteItem);
+    $('qModalFetch').addEventListener('click', fetchFromLink);
     $('pasteCancel').addEventListener('click', closeModal);
     $('pasteSave').addEventListener('click', savePasteModal);
     $('pasteText').addEventListener('input', updatePasteCount);
@@ -1683,6 +2061,11 @@
     updateChrome();
     buildQueue('quote', true);
     refreshManage();
+    renderDaily();
+    updateStreakUI();
+    applyGoal(state.settings.goalCpm || 0);
+    $('payRate').value = String(payPerChar());
+    updateEarnUI();
     updateHint();
     bind();
 

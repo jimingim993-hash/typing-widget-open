@@ -1076,7 +1076,7 @@ kbd {
 }
 
 /* ══════════════════════════════════════════════════════
-   StudyType 공용판 — 과목·문장 관리 화면 부품
+   StudyType 공용판 — 내 용어 관리 화면 부품
    ══════════════════════════════════════════════════════ */
 
 /* 편집 칩 (지금 문장이 내가 넣은 문장일 때) */
@@ -1209,3 +1209,194 @@ kbd {
 /* 시작 카드의 한 줄 안내 */
 .ov-guide { margin-top: 4px; font-size: 9.5px; color: var(--ink-3); }
 .ov-guide b { color: var(--ink-2); }
+
+/* ══════════════════════════════════════════════════════
+   StudyType v2.2 — 오늘의 문장 · 연속 출석 · 즐겨찾기 · 목표 타수
+   ══════════════════════════════════════════════════════ */
+
+/* 연속 출석 줄 (탭과 본문 사이) */
+.streakbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 0 14px 5px;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  letter-spacing: -0.01em;
+}
+.streakbar b { color: var(--accent-2); font-weight: 700; }
+.streakbar .sb-fire { font-size: 11px; filter: none; }
+.streakbar .sb-fire.off { filter: grayscale(1); opacity: 0.5; }
+.streakbar .sb-dot { opacity: 0.6; }
+.streakbar .sb-goal {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--accent-2);
+  background: var(--accent-soft);
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* 오늘의 힐링 문장 카드 */
+.daily-card {
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  padding: 9px 12px 8px;
+}
+.dc-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.dc-label { font-size: 10px; font-weight: 700; color: var(--accent-2); letter-spacing: 0.01em; }
+.dc-date { margin-left: auto; font-size: 10px; color: var(--ink-3); }
+.dc-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  word-break: keep-all;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-height: calc(1.55em * 2);
+}
+.dc-text:hover { color: var(--accent-2); }
+.dc-foot { display: flex; align-items: center; gap: 5px; margin-top: 5px; }
+.dc-src { font-size: 10px; color: var(--ink-3); }
+.dc-foot .btn.tiny { padding: 3px 9px; font-size: 10.5px; }
+.dc-foot .btn.tiny.ghost { border: 1px solid var(--line); background: transparent; }
+.dc-foot .btn.tiny.ghost.on { color: var(--accent-2); border-color: var(--accent); background: var(--accent-soft); }
+
+/* 즐겨찾기 별 */
+.chip-fav {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-3);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 7px;
+}
+.chip-fav:hover { color: var(--ink); border-color: var(--line-strong); }
+.chip-fav.on { color: var(--accent-2); border-color: var(--accent); background: var(--accent-soft); }
+.chip-fav:disabled { opacity: 0.4; }
+
+/* 목표 타수 달성 배지 */
+.goal-badge {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  vertical-align: middle;
+  animation: badgePop 0.4s ease;
+}
+@keyframes badgePop {
+  0% { transform: scale(0.6); opacity: 0; }
+  70% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); }
+}
+
+/* 목표 고르는 칸 */
+.select.thin { padding: 3px 6px; font-size: 10.5px; max-width: none; }
+
+@media (max-width: 560px) {
+  .dc-text { font-size: 12px; -webkit-line-clamp: 2; }
+  .streakbar { padding: 0 10px 4px; font-size: 10px; }
+}
+
+/* 가상 원고료 */
+.streakbar .sb-earn {
+  color: var(--accent-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.select.wide { width: 100%; max-width: none; }
+.stat-section #stEarnTotal, .stat-section #stEarnToday { font-variant-numeric: tabular-nums; }
+
+/* 오늘의 추천 — 힐링 문장 + 명언 두 줄 */
+.dc-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.dc-item:hover { background: var(--accent-soft); border-color: var(--line); }
+.dc-tag {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.dc-tag.heal { color: var(--accent-2); background: var(--accent-soft); }
+.dc-tag.quote { color: var(--good); background: rgba(111, 154, 114, 0.14); }
+.dc-quote {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dc-arrow { flex: 0 0 auto; color: var(--ink-3); font-size: 11px; }
+.dc-item:hover .dc-arrow { color: var(--accent-2); }
+
+/* 출처 링크 칩 */
+.chip.chip-link {
+  text-decoration: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-3);
+  font-weight: 600;
+}
+.chip.chip-link:hover { color: var(--accent-2); border-color: var(--accent); }
+
+/* 내 문장 모달 — 링크·자동 나누기 */
+.q-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; row-gap: 7px; }
+.q-tools .btn.tiny { border: 1px solid var(--line); background: transparent; color: var(--ink-2); }
+.q-tools .btn.tiny:hover { color: var(--ink); border-color: var(--line-strong); }
+.split-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--ink-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.split-check input { accent-color: var(--accent); }
+.modal-hint {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  background: var(--accent-soft);
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+.modal-hint.bad { color: var(--bad); background: var(--bad-soft); }
