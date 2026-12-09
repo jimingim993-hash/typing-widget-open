@@ -1,4 +1,4 @@
-/* StudyType — 소리 (Web Audio API, 외부 오디오 파일 없이 합성)
+/* 온기 타자 — 소리 (Web Audio API, 외부 오디오 파일 없이 합성)
    타건음·정답·오답·단어 제거·생명 감소·문장 완료를 짧게 합성합니다. */
 (function () {
   'use strict';

@@ -8,7 +8,7 @@
   const D = window.TW_DATA;
   const Sfx = window.TW_SFX;
   const DESKTOP = window.typingWidget || null;
-  const APP_VERSION = '2.3.0';
+  const APP_VERSION = '2.4.0';
 
   const $ = function (id) { return document.getElementById(id); };
   const CH = function (t) { return Array.from(String(t)); };
@@ -454,7 +454,7 @@
     const s = sess[kind];
     s.items = quotePool(ui.quoteFilter);
     if (!s.items.length) {
-      s.items = [{ text: emptyPoolText(), source: 'StudyType', mine: false, empty: true }];
+      s.items = [{ text: emptyPoolText(), source: '온기 타자', mine: false, empty: true }];
     }
     if (reset) s.index = 0;
     if (s.index >= s.items.length) s.index = 0;
@@ -1713,7 +1713,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'studytype-' + dayKey() + '.json';
+    a.download = 'warmtype-' + dayKey() + '.json';
     document.body.appendChild(a);
     a.click();
     setTimeout(function () { URL.revokeObjectURL(url); if (a.parentNode) a.parentNode.removeChild(a); }, 600);
@@ -1727,7 +1727,7 @@
       let raw = null;
       try { raw = JSON.parse(String(reader.result)); } catch (e) { raw = null; }
       if (!raw || typeof raw !== 'object' || !raw.stats) {
-        toast('이 파일은 StudyType 백업 파일이 아니에요');
+        toast('이 파일은 온기 타자 백업 파일이 아니에요');
         return;
       }
       confirmDialog('가져온 데이터로 바꿀까요?',
