@@ -1,7 +1,7 @@
 /* StudyType — 타자 연습 위젯 데이터
    · 힐링 문장·명언(QUOTES)과 일상 단어(DAILY_WORDS)는 모든 사람이 함께 쓰는 기본 자료입니다.
-   · 전공 문장은 들어 있지 않습니다. 쓰는 사람이 자기 과목과 문장을 직접 넣습니다.
-   · 아래 SAMPLE 은 '어떻게 쓰는지' 보여 주는 예시일 뿐이고, 목록에서 한 번에 지울 수 있습니다. */
+   · 산성비의 '내 용어'는 들어 있지 않습니다. 쓰는 사람이 자기 단어를 직접 넣습니다.
+   · 아래 SAMPLE_WORDS 는 '어떻게 넣는지' 보여 주는 예시일 뿐이고, 내 용어 관리에서 지울 수 있습니다. */
 (function () {
   'use strict';
 
@@ -129,7 +129,7 @@
   "담요"
   ];
 
-  /* ── 산성비 · 예시 용어 (지우고 내 전공 용어로 바꿔 쓰세요) ── */
+  /* ── 산성비 · 예시 용어 (지우고 내 단어로 바꿔 쓰세요) ── */
   const SAMPLE_WORDS = [
   "개념", "정의", "이론", "근거", "사례", "분석", "비교", "요약", "적용", "평가"
   ];
@@ -402,37 +402,9 @@
     }
   ];
 
-  /* ── 예시 과목 (사용법 안내용 3문장) ───────────────── */
-  const SAMPLE_SUBJECT = { id: 'sample-intro', name: '예시 · 심리학 개론' };
-  const SAMPLE_ITEMS = [
-    {
-      id: 'sample-1',
-      subject: 'sample-intro',
-      chapter: '1장',
-      tag: '정의',
-      text: '심리학은 인간의 행동과 정신 과정을 과학적으로 연구하는 학문이다.'
-    },
-    {
-      id: 'sample-2',
-      subject: 'sample-intro',
-      chapter: '2장',
-      tag: '개념',
-      text: '기억은 정보를 부호화하고 저장하고 인출하는 세 단계로 설명된다.'
-    },
-    {
-      id: 'sample-3',
-      subject: 'sample-intro',
-      chapter: '2장',
-      tag: '개념',
-      text: '학습은 경험을 통해 행동이나 사고에 비교적 지속적인 변화가 일어나는 과정이다.'
-    }
-  ];
-
   window.TW_DATA = {
     DAILY_WORDS: DAILY_WORDS,
     SAMPLE_WORDS: SAMPLE_WORDS,
-    QUOTES: QUOTES,
-    SAMPLE_SUBJECT: SAMPLE_SUBJECT,
-    SAMPLE_ITEMS: SAMPLE_ITEMS
+    QUOTES: QUOTES
   };
 })();

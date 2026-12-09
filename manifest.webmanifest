@@ -1,7 +1,7 @@
 {
-  "name": "StudyType — 내 전공으로 만드는 타자 연습",
+  "name": "StudyType — 집중·힐링 한글 타자 연습",
   "short_name": "StudyType",
-  "description": "내 전공 과목과 문장을 직접 넣어 만드는 타자 연습. 산성비·힐링 문장·전공 연습 세 모드.",
+  "description": "산성비·힐링 문장 두 가지 모드로 즐기는 한글 타자 연습. 기록은 내 브라우저에만 저장됩니다.",
   "lang": "ko",
   "dir": "ltr",
   "start_url": "./index.html",

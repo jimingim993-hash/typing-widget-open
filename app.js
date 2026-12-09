@@ -1,6 +1,6 @@
 /* ==========================================================================
    타자 위젯 — app.js
-   세 가지 모드 · 한글 IME 조합 처리 · 실시간 타수/정확도 · 기록 저장
+   두 가지 모드(산성비·힐링 문장) · 한글 IME 조합 처리 · 실시간 타수/정확도 · 기록 저장
    ========================================================================== */
 (function () {
   'use strict';
@@ -8,7 +8,7 @@
   const D = window.TW_DATA;
   const Sfx = window.TW_SFX;
   const DESKTOP = window.typingWidget || null;
-  const APP_VERSION = '2.0.0';
+  const APP_VERSION = '2.1.0';
 
   const $ = function (id) { return document.getElementById(id); };
   const CH = function (t) { return Array.from(String(t)); };
@@ -17,7 +17,7 @@
 
   /* ── 저장 ────────────────────────────────────────────
      공용 버전은 자기 열쇠만 씁니다. 같은 사이트 주소에서 다른 타자 위젯을 함께 열어도
-     저장된 과목·문장·기록이 절대 섞이지 않도록, 이 앱에만 있는 이름을 씁니다.
+     저장된 용어·문장·기록이 절대 섞이지 않도록, 이 앱에만 있는 이름을 씁니다.
      서버로 보내지 않고 이 브라우저에만 저장해요. */
   const KEY = 'studytype_open_v2_k91f';
 
@@ -30,8 +30,6 @@
       rain: { slow: 0, normal: 0, fast: 0 }
     },
     rainSet: 'daily',
-    subjects: [],   /* { id, name, sample } */
-    items: [],      /* { id, subject, chapter, tag, text, sample } */
     words: [],      /* ['용어', ...] */
     myQuotes: []    /* { id, text, source } */
   };
@@ -39,15 +37,10 @@
   const uid = function (p) { return p + now().toString(36) + Math.random().toString(36).slice(2, 5); };
   const clone = function (o) { return JSON.parse(JSON.stringify(o)); };
 
-  /* 처음 연 사람에게는 사용법을 보여 주는 예시 과목 3문장을 담아 둡니다.
-     목록 관리에서 '예시 지우기' 한 번이면 사라져요. */
+  /* 처음 연 사람도 바로 해 볼 수 있게, 산성비 '내 용어'에 예시 단어를 담아 둡니다.
+     내 용어 관리에서 하나씩 지우거나, 내 단어를 넣으면 돼요. */
   function seedSample() {
     const s = clone(DEFAULTS);
-    const sub = D.SAMPLE_SUBJECT;
-    s.subjects = [{ id: sub.id, name: sub.name, sample: true }];
-    s.items = D.SAMPLE_ITEMS.map(function (it) {
-      return { id: it.id, subject: sub.id, chapter: it.chapter, tag: it.tag, text: it.text, sample: true };
-    });
     s.words = D.SAMPLE_WORDS.slice();
     return s;
   }
@@ -64,10 +57,7 @@
       s.stats.modeBest = raw.stats.modeBest || {};
     }
     s.rainSet = raw.rainSet === 'mine' ? 'mine' : 'daily';
-    s.subjects = Array.isArray(raw.subjects) ? raw.subjects.filter(function (x) { return x && x.id && x.name; }) : [];
-    s.items = Array.isArray(raw.items) ? raw.items.filter(function (x) {
-      return x && x.text && x.subject && s.subjects.some(function (sub) { return sub.id === x.subject; });
-    }) : [];
+    /* 전공 연습을 걷어 낸 뒤라 예전 저장값에 남아 있던 과목·문장은 그냥 버립니다 */
     s.words = Array.isArray(raw.words) ? raw.words.filter(function (w) { return typeof w === 'string' && w.trim(); }) : [];
     s.myQuotes = Array.isArray(raw.myQuotes) ? raw.myQuotes.filter(function (q) { return q && q.text; }) : [];
     return s;
@@ -175,7 +165,6 @@
     const v = currentView();
     if (v === 'rain') return $('rainInput');
     if (v === 'quote') return $('qInput');
-    if (v === 'major') return $('mInput');
     return null;
   }
 
@@ -214,7 +203,7 @@
     const hint = $('sbHint');
     if (view === 'rain') {
       hint.textContent = imeFocused ? 'Enter 또는 Space로 제거' : '입력칸을 클릭해 바로 쳐 보세요';
-    } else if (view === 'quote' || view === 'major') {
+    } else if (view === 'quote') {
       hint.textContent = imeFocused ? '틀린 글자는 빨갛게 표시돼요 (백스페이스 수정 가능)' : '입력칸을 클릭해 바로 쳐 보세요';
     } else {
       hint.textContent = '기록은 이 PC에만 저장돼요';
@@ -241,7 +230,7 @@
     };
   }
 
-  const sess = { quote: makeSession('quote'), major: makeSession('major') };
+  const sess = { quote: makeSession('quote') };
 
   const VIEW_CFG = {
     quote: {
@@ -249,12 +238,6 @@
       progress: 'qProgress', done: 'qDone', doneText: 'qDoneText',
       meta: 'qMeta', tag: null, count: 'qCount', typed: 'qTyped', next: 'qNext',
       container: 'qPad'
-    },
-    major: {
-      sentence: 'mSentence', cpm: 'mCpm', acc: 'mAcc', time: 'mTime',
-      progress: 'mProgress', done: 'mDone', doneText: 'mDoneText',
-      meta: 'mMeta', tag: 'mTag', count: 'mCount', typed: 'mTyped', next: 'mNext',
-      container: 'mPad'
     }
   };
 
@@ -271,76 +254,11 @@
     return all.concat(mine);
   }
 
-  function subjectName(id) {
-    const sub = state.subjects.find(function (x) { return x.id === id; });
-    return sub ? sub.name : '내 전공';
-  }
-
-  function majorPool(subject, chapter) {
-    let list = (state.items || []).map(function (it) {
-      return {
-        id: it.id, text: it.text, subject: it.subject,
-        chapter: it.chapter || '', tag: it.tag || '',
-        mine: true, sample: !!it.sample
-      };
-    });
-    if (subject && subject !== 'all') list = list.filter(function (m) { return m.subject === subject; });
-    if (chapter && chapter !== 'all') list = list.filter(function (m) { return m.chapter === chapter; });
-    return list;
-  }
-
-  /* 전공 연습에 문장이 하나도 없을 때의 안내 화면 */
-  function showMajorEmpty(on) {
-    $('mEmpty').hidden = !on;
-    if (on) {
-      $('mSentence').innerHTML = '';
-      $('mMeta').textContent = '내 전공';
-      $('mTag').textContent = state.subjects.length ? '문장을 넣어 주세요' : '과목을 만들어 주세요';
-      $('mCount').textContent = '0 / 0';
-      $('mEditChip').hidden = true;
-      $('mDone').hidden = true;
-      $('mProgress').style.width = '0%';
-      $('mCpm').textContent = '0';
-      $('mAcc').textContent = '100';
-      $('mTime').textContent = '0.0';
-      $('mInput').value = '';
-    }
-  }
-
-  /* 지금 보고 있는 목록에 예시 문장이 섞여 있으면 위에 안내 띠를 띄운다 */
-  function updateMajorBanner() {
-    const sid = $('mSubject').value;
-    const hasSample = state.subjects.some(function (x) { return x.sample; });
-    const cur = state.subjects.find(function (x) { return x.id === sid; });
-    const on = hasSample && (sid === 'all' || (cur && cur.sample));
-    $('mBanner').hidden = !on;
-    if (on) {
-      $('mBannerText').textContent = '예시 문장이에요. 내 과목을 만들어 보세요.';
-    }
-  }
-
   function buildQueue(kind, reset) {
     const s = sess[kind];
-    if (kind === 'quote') {
-      s.items = quotePool(ui.quoteFilter);
-      if (!s.items.length) {
-        s.items = [{ text: '아직 담은 문장이 없어요. 위의 ＋ 내 문장으로 하나 추가해 볼까요?', source: 'StudyType', mine: false, empty: true }];
-      }
-    } else {
-      s.items = majorPool($('mSubject').value, $('mChapter').value);
-      updateMajorBanner();
-      if (!s.items.length) {
-        s.items = [];
-        s.index = 0;
-        s.target = '';
-        s.spans = [];
-        s.pos = 0;
-        s.done = false;
-        showMajorEmpty(true);
-        updateHint();
-        return;
-      }
-      showMajorEmpty(false);
+    s.items = quotePool(ui.quoteFilter);
+    if (!s.items.length) {
+      s.items = [{ text: '아직 담은 문장이 없어요. 위의 ＋ 내 문장으로 하나 추가해 볼까요?', source: 'StudyType', mine: false, empty: true }];
     }
     if (reset) s.index = 0;
     if (s.index >= s.items.length) s.index = 0;
@@ -397,48 +315,32 @@
     setMetric(c.acc, 100);
     $(c.time).textContent = '0.0';
 
-    const inp = kind === 'quote' ? $('qInput') : $('mInput');
+    const inp = $('qInput');
     if (inp) inp.value = '';
     const box = $(c.typed);
     if (box) box.textContent = '';
 
-    if (kind === 'quote') {
-      $(c.meta).textContent = item.source || '포근 문장';
-      $(c.count).textContent = (s.index + 1) + ' / ' + s.items.length;
-    } else {
-      $(c.meta).textContent = subjectName(item.subject);
-      $(c.tag).textContent = [item.chapter, item.tag].filter(Boolean).join(' · ') || '내 문장';
-      $(c.count).textContent = (s.index + 1) + ' / ' + s.items.length;
-    }
-    renderOwnEditBtn(kind, item);
+    $(c.meta).textContent = item.source || '포근 문장';
+    $(c.count).textContent = (s.index + 1) + ' / ' + s.items.length;
+    renderOwnEditBtn(item);
     renderTyped(kind);
     updateHint();
   }
 
-  function renderOwnEditBtn(kind, item) {
-    if (kind === 'quote') {
-      const anchor = $('qMeta').parentElement;
-      let btn = anchor.querySelector('.chip-edit');
-      if (!btn) {
-        btn = document.createElement('button');
-        btn.className = 'chip chip-edit';
-        btn.textContent = '편집';
-        anchor.appendChild(btn);
-      }
-      if (item && item.mine) {
-        btn.hidden = false;
-        btn.onclick = function (e) { e.stopPropagation(); openQuoteModal(item); };
-      } else {
-        btn.hidden = true;
-      }
-      return;
+  function renderOwnEditBtn(item) {
+    const anchor = $('qMeta').parentElement;
+    let btn = anchor.querySelector('.chip-edit');
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.className = 'chip chip-edit';
+      btn.textContent = '편집';
+      anchor.appendChild(btn);
     }
-    const mb = $('mEditChip');
-    if (item && item.mine && !item.empty) {
-      mb.hidden = false;
-      mb.onclick = function (e) { e.stopPropagation(); openItemModal(item); };
+    if (item && item.mine) {
+      btn.hidden = false;
+      btn.onclick = function (e) { e.stopPropagation(); openQuoteModal(item); };
     } else {
-      mb.hidden = true;
+      btn.hidden = true;
     }
   }
 
@@ -486,7 +388,7 @@
     if (next && next.classList) next.classList.add('cur');
   }
 
-  /* showGhost 는 지웠다 (v1.0.3) — 조합 중 글자를 본문 문장(#qSentence·#mSentence) 안에 끼워 넣어
+  /* showGhost 는 지웠다 (v1.0.3) — 조합 중 글자를 본문 문장(#qSentence) 안에 끼워 넣어
      '우리는' 이 '우리는는' 처럼 두 번 보이고 뒤 문장이 밀렸다. 조합 중 글자는 아래 입력창에만 보인다. */
   function removeGhost(kind) {
     const s = sess[kind];
@@ -727,7 +629,6 @@
     }
 
     bindSentenceInput('quote', 'qInput');
-    bindSentenceInput('major', 'mInput');
 
     const rainInp = $('rainInput');
     if (rainInp) {
@@ -1128,8 +1029,8 @@
     if (rainSetNow() === 'mine' && !state.words.length) {
       return '<div class="ov-emoji">✏️</div>' +
         '<h2 class="ov-title">내 용어가 아직 없어요</h2>' +
-        '<p class="ov-desc">전공 핵심 용어를 붙여넣으면<br>내 과목 단어로 산성비를 할 수 있어요.</p>' +
-        '<button class="btn primary big" data-act="addwords">내 용어 넣기</button>' +
+        '<p class="ov-desc">원하는 단어를 붙여넣으면<br>내 단어로 산성비를 할 수 있어요.</p>' +
+        '<button class="btn primary big" data-act="addwords">내 단어 넣기</button>' +
         '<button class="btn ghost" data-act="dailyset" style="margin-top:6px;">일상 단어로 하기</button>' +
         '<div class="ov-best">줄바꿈이나 쉼표로 한 번에 넣을 수 있어요</div>';
     }
@@ -1138,9 +1039,8 @@
       '<p class="ov-desc">위에서 내려오는 단어를 입력하고<br><b>Enter</b> 또는 <b>Space</b>로 터뜨려요. 바닥에 닿으면 하트가 하나 사라져요.</p>' +
       '<div class="ov-keys"><span><kbd>Enter</kbd> 제거</span><span><kbd>Space</kbd> 제거</span><span><kbd>Esc</kbd> 일시정지</span></div>' +
       '<button class="btn primary big" data-act="start">시작하기</button>' +
-      '<button class="btn ghost" data-act="addwords" style="margin-top:6px;">내 전공 용어 넣기</button>' +
-      '<div class="ov-best">' + bestLine() + '</div>' +
-      '<div class="ov-guide">내 과목 문장은 <b>전공 연습</b> 탭에서 넣어요</div>';
+      '<button class="btn ghost" data-act="addwords" style="margin-top:6px;">내 단어 넣기</button>' +
+      '<div class="ov-best">' + bestLine() + '</div>';
   }
 
   function refreshRainIntro() {
@@ -1180,13 +1080,12 @@
   const VIEW_SUB = {
     rain: '오늘도 한 단어',
     quote: '한 문장씩, 천천히',
-    major: '내 전공, 한 문장씩',
     stats: '쌓여 가는 기록'
   };
 
   function switchView(view) {
     if (view === activeView) {
-      if (view === 'quote' || view === 'major') focusTypingSoon();
+      if (view === 'quote') focusTypingSoon();
       return;
     }
     if (activeView === 'rain' && rain.running && !rain.paused && !rain.over) {
@@ -1200,7 +1099,7 @@
       t.classList.toggle('on', t.dataset.view === view);
     });
     $('brandSub').textContent = VIEW_SUB[view] || '';
-    if (view === 'quote' || view === 'major') {
+    if (view === 'quote') {
       if (!sess[view].target) buildQueue(view, true);
       focusTypingSoon();
     }
@@ -1278,7 +1177,7 @@
   document.addEventListener('keydown', function () { lastKeyAt = now(); }, true);
   setInterval(function () {
     if (!lastKeyAt) return;
-    const active = activeView === 'rain' || activeView === 'quote' || activeView === 'major';
+    const active = activeView === 'rain' || activeView === 'quote';
     if (!active || !document.hasFocus() || now() - lastKeyAt > 15000) return;
     const t = todayStat();
     t.seconds += 2;
@@ -1287,20 +1186,16 @@
     save();
   }, 2000);
 
-  /* ── 대화상자 (문장·과목·붙여넣기·확인) ────────────────
+  /* ── 대화상자 (내 문장·내 용어·확인) ──────────────────
      하나의 흐림막(#modalScrim)을 함께 쓰고, 한 번에 하나만 띄웁니다. */
   const modal = {
     open: false,
     quoteId: null,
-    itemId: null,
-    subjectId: null,
-    pasteMode: 'sentences',
-    pasteDraft: null,
     confirmOk: null,
     returnTo: null
   };
 
-  const DIALOGS = ['qModal', 'subjectModal', 'pasteModal', 'itemModal', 'confirmModal'];
+  const DIALOGS = ['qModal', 'pasteModal', 'confirmModal'];
 
   function sheetOpen() { return !$('sheet').hidden || !$('manage').hidden; }
   function anyDialog() { return modal.open || sheetOpen(); }
@@ -1323,11 +1218,8 @@
     $('modalScrim').hidden = true;
     $('toast').classList.remove('top');
     modal.quoteId = null;
-    modal.itemId = null;
-    modal.subjectId = null;
     modal.confirmOk = null;
     modal.returnTo = null;
-    modal.pasteDraft = null;
     focusTypingSoon();
   }
 
@@ -1394,298 +1286,60 @@
     }, 'qModal');
   }
 
-  /* ── 과목 추가·이름 변경 ─────────────────────────── */
-  function openSubjectModal(subject) {
-    modal.subjectId = subject ? subject.id : null;
-    $('subjectTitle').textContent = subject ? '과목 이름 바꾸기' : '과목 추가';
-    $('subjectName').value = subject ? subject.name : '';
-    $('subjectWarn').hidden = true;
-    openDialog('subjectModal');
-  }
-
-  function saveSubjectModal() {
-    const name = ($('subjectName').value || '').trim().slice(0, 40);
-    if (!name) { showWarn('subjectWarn', '한 글자 이상 적어 주세요.'); return; }
-    if (modal.subjectId) {
-      const sub = state.subjects.find(function (x) { return x.id === modal.subjectId; });
-      if (sub) { sub.name = name; sub.sample = false; }
-      save(true);
-      fillSubjectSelect();
-      refreshManage();
-      buildQueue('major', true);
-      toast('과목 이름을 바꿨어요');
-      closeModal();
-      return;
-    }
-    const sub = { id: uid('s'), name: name };
-    state.subjects.push(sub);
-    save(true);
-    fillSubjectSelect();
-    $('mSubject').value = sub.id;
-    fillChapters();
-    buildQueue('major', true);
-    refreshManage();
-    toast('과목을 만들었어요');
-    /* 붙여넣던 글이 있으면 그대로 살려서 돌아갑니다 */
-    const draft = modal.pasteDraft;
-    closeModal();
-    setTimeout(function () { openPasteModal('sentences', sub.id, draft); }, 60);
-  }
-
-  /* ── 문장·용어 일괄 붙여넣기 ─────────────────────── */
+  /* ── 내 용어 일괄 붙여넣기 ───────────────────────── */
   const BULLET = /^([-•·*]|\d+[.)])\s*/;
 
-  function parsePaste(mode, text) {
-    if (mode === 'words') {
-      return String(text || '').split(/[\n,、]/).map(function (w) {
-        return w.replace(BULLET, '').trim();
-      }).filter(function (w) { return w.length >= 1 && w.length <= 14 && w.indexOf(' ') < 0; });
-    }
-    const out = [];
-    let chapter = '';
-    String(text || '').split(/\r?\n/).forEach(function (raw) {
-      const line = raw.trim();
-      if (!line) return;
-      const hash = line.match(/^#\s*(.+)$/);
-      if (hash) { chapter = hash[1].trim().slice(0, 12); return; }
-      let ch = chapter;
-      let body = line;
-      /* "3장 | 문장" 처럼 단원과 문장을 한 줄에 같이 적은 경우 */
-      const bar = line.indexOf('|');
-      if (bar > 0 && bar <= 14) {
-        ch = line.slice(0, bar).trim();
-        body = line.slice(bar + 1).trim();
-      }
-      body = body.replace(BULLET, '').trim();
-      if (body.length >= 2) out.push({ text: body.slice(0, 220), chapter: ch });
-    });
-    return out;
+  function parsePaste(text) {
+    return String(text || '').split(/[\n,、]/).map(function (w) {
+      return w.replace(BULLET, '').trim();
+    }).filter(function (w) { return w.length >= 1 && w.length <= 14 && w.indexOf(' ') < 0; });
   }
 
-  function openPasteModal(mode, subjectId, draft) {
-    const words = (mode || 'sentences') === 'words';
-    modal.pasteMode = words ? 'words' : 'sentences';
-    $('pasteTitle').textContent = words ? '내 용어 붙여넣기' : '문장 붙여넣기';
-    $('pasteDesc').innerHTML = words
-      ? '줄바꿈이나 쉼표로 구분해 한 번에 넣을 수 있어요. 산성비의 <b>내 용어</b>로 쓰여요.'
-      : '한 줄에 한 문장씩 붙여넣으세요. <b>#1장</b>처럼 단원 줄을 넣으면 그 아래 문장에 단원이 붙어요.';
-    $('pasteSubjRow').hidden = words;
-    $('pasteChapterRow').hidden = words;
-    $('pasteText').rows = words ? 7 : 9;
-    $('pasteText').placeholder = words
-      ? '예)\n조력자\n중개자, 옹호자\n# 또는 쉼표로: 개념, 정의, 사례'
-      : '한 줄에 한 문장씩 붙여넣으세요.\n\n예)\n#3장\n사회복지 실천의 목적은 클라이언트의 문제 해결 능력을 높이는 것이다.\n관계 형성은 원조 관계의 출발점이다.';
-    $('pasteText').value = draft ? draft.text : '';
-    $('pasteChapter').value = draft ? draft.chapter : '';
+  function openPasteModal() {
+    $('pasteText').value = '';
     $('pasteWarn').hidden = true;
-    if (!words) {
-      fillSubjectSelect($('pasteSubject'), false);
-      const first = state.subjects[0] && state.subjects[0].id;
-      const want = subjectId || ($('mSubject').value !== 'all' ? $('mSubject').value : first);
-      if (want) $('pasteSubject').value = want;
-    }
-    /* 과목이 하나도 없으면 과목부터 만들도록 안내합니다 */
-    if (!words && !state.subjects.length) {
-      modal.pasteDraft = { text: '', chapter: '' };
-      openSubjectModal(null);
-      return;
-    }
     updatePasteCount();
     openDialog('pasteModal');
   }
 
   function updatePasteCount() {
-    const mode = modal.pasteMode;
-    const n = parsePaste(mode, $('pasteText').value).length;
-    $('pasteCount').textContent = n + (mode === 'words' ? '개' : '문장');
-    $('pasteSave').textContent = n ? (mode === 'words' ? n + '개 추가' : n + '문장 추가') : '추가';
+    const n = parsePaste($('pasteText').value).length;
+    $('pasteCount').textContent = n + '개';
+    $('pasteSave').textContent = n ? n + '개 추가' : '추가';
   }
 
   function savePasteModal() {
-    const mode = modal.pasteMode;
-    const text = $('pasteText').value || '';
-    if (mode === 'words') {
-      const list = parsePaste('words', text);
-      if (!list.length) { showWarn('pasteWarn', '넣을 용어가 없어요. 줄바꿈이나 쉼표로 구분해 주세요.'); return; }
-      const have = {};
-      state.words.forEach(function (w) { have[w] = 1; });
-      let added = 0;
-      list.forEach(function (w) { if (!have[w]) { have[w] = 1; state.words.push(w); added++; } });
-      save(true);
-      refreshManage();
-      refreshRainIntro();
-      toast(added ? added + '개 용어를 담았어요' : '이미 있는 용어예요');
-      closeModal();
-      return;
-    }
-    const subjId = $('pasteSubject').value;
-    if (!subjId) { showWarn('pasteWarn', '과목을 먼저 골라 주세요.'); return; }
-    const chapterDefault = ($('pasteChapter').value || '').trim().slice(0, 12);
-    const rows = parsePaste('sentences', text);
-    if (!rows.length) { showWarn('pasteWarn', '붙여넣은 문장이 없어요. 한 줄에 한 문장씩 넣어 주세요.'); return; }
+    const list = parsePaste($('pasteText').value || '');
+    if (!list.length) { showWarn('pasteWarn', '넣을 용어가 없어요. 줄바꿈이나 쉼표로 구분해 주세요.'); return; }
     const have = {};
-    state.items.forEach(function (it) { if (it.subject === subjId) have[it.text] = 1; });
+    state.words.forEach(function (w) { have[w] = 1; });
     let added = 0;
-    let skipped = 0;
-    rows.forEach(function (r) {
-      if (have[r.text]) { skipped++; return; }
-      have[r.text] = 1;
-      state.items.push({
-        id: uid('i'), subject: subjId,
-        chapter: r.chapter || chapterDefault,
-        tag: '', text: r.text
-      });
-      added++;
-    });
+    list.forEach(function (w) { if (!have[w]) { have[w] = 1; state.words.push(w); added++; } });
     save(true);
-    fillSubjectSelect();
-    $('mSubject').value = subjId;
-    fillChapters();
-    $('mChapter').value = 'all';
-    buildQueue('major', true);
     refreshManage();
-    toast(added
-      ? added + '문장을 담았어요' + (skipped ? ' · ' + skipped + '개는 이미 있어요' : '')
-      : '이미 있는 문장이에요');
+    refreshRainIntro();
+    toast(added ? added + '개 용어를 담았어요' : '이미 있는 용어예요');
     closeModal();
   }
 
-  /* ── 문장 한 개 고치기 ───────────────────────────── */
-  function openItemModal(item) {
-    if (!item || !item.mine) return;
-    const rec = state.items.find(function (it) { return it.id === item.id; });
-    if (!rec) return;
-    modal.itemId = rec.id;
-    $('itemText').value = rec.text;
-    $('itemChapter').value = rec.chapter || '';
-    $('itemTag').value = rec.tag || '';
-    fillSubjectSelect($('itemSubject'), false);
-    $('itemSubject').value = rec.subject;
-    $('itemWarn').hidden = true;
-    openDialog('itemModal');
-  }
-
-  function saveItemModal() {
-    const rec = state.items.find(function (it) { return it.id === modal.itemId; });
-    if (!rec) { closeModal(); return; }
-    const text = ($('itemText').value || '').trim();
-    if (text.length < 2) { showWarn('itemWarn', '두 글자 이상 적어 주세요.'); return; }
-    rec.text = text.slice(0, 220);
-    rec.subject = $('itemSubject').value || rec.subject;
-    rec.chapter = ($('itemChapter').value || '').trim().slice(0, 12);
-    rec.tag = ($('itemTag').value || '').trim().slice(0, 20);
-    rec.sample = false;
-    save(true);
-    fillSubjectSelect();
-    $('mSubject').value = rec.subject;
-    fillChapters();
-    $('mChapter').value = 'all';
-    buildQueue('major', true);
-    const idx = sess.major.items.findIndex(function (m) { return m.id === rec.id; });
-    if (idx >= 0) { sess.major.index = idx; loadSentence('major'); }
-    refreshManage();
-    toast('문장을 고쳤어요');
-    closeModal();
-  }
-
-  function deleteItemModal() {
-    const id = modal.itemId;
-    if (!id) return;
-    const rec = state.items.find(function (it) { return it.id === id; });
-    confirmDialog('이 문장을 지울까요?', rec ? '“' + rec.text.slice(0, 30) + (rec.text.length > 30 ? '…' : '') + '”' : '목록에서 지워요.', '지우기', function () {
-      state.items = state.items.filter(function (it) { return it.id !== id; });
-      save(true);
-      buildQueue('major', true);
-      refreshManage();
-      toast('문장을 지웠어요');
-      closeModal();
-    }, 'itemModal');
-  }
-
-  /* ── 목록 관리 시트 ──────────────────────────────── */
+  /* ── 내 용어 관리 시트 ───────────────────────────── */
   function openManage() {
     refreshManage();
+    $('sheet').hidden = true;
     $('manage').hidden = false;
     $('sheetScrim').hidden = false;
   }
 
-  function smallBtn(label, cls, fn) {
-    const b = document.createElement('button');
-    b.className = 'btn tiny ' + (cls || 'ghost');
-    b.textContent = label;
-    b.onclick = fn;
-    return b;
-  }
-
   function refreshManage() {
-    /* 과목 */
-    const subs = $('subjList');
-    subs.innerHTML = '';
-    if (!state.subjects.length) {
-      const p = document.createElement('p');
-      p.className = 'row-empty';
-      p.textContent = '아직 과목이 없어요. 아래 ＋ 과목 추가로 만들어 보세요.';
-      subs.appendChild(p);
-    }
-    state.subjects.forEach(function (sub) {
-      const n = state.items.filter(function (it) { return it.subject === sub.id; }).length;
-      const row = document.createElement('div');
-      row.className = 'row';
-      const main = document.createElement('div');
-      main.className = 'row-main';
-      const b = document.createElement('b');
-      b.textContent = sub.name;
-      const sp = document.createElement('span');
-      sp.textContent = n + '문장' + (sub.sample ? ' · 예시' : '');
-      main.appendChild(b); main.appendChild(sp);
-      row.appendChild(main);
-      row.appendChild(smallBtn('이름', 'ghost', function () { openSubjectModal(sub); }));
-      row.appendChild(smallBtn('삭제', 'ghost danger', function () { askDeleteSubject(sub, n); }));
-      subs.appendChild(row);
-    });
-
-    /* 문장 */
-    const items = $('itemList');
-    items.innerHTML = '';
-    $('itemTotal').textContent = state.items.length + '문장';
-    if (!state.items.length) {
-      const p = document.createElement('p');
-      p.className = 'row-empty';
-      p.textContent = '아직 문장이 없어요. 강의록 문장을 한 번에 붙여넣어 보세요.';
-      items.appendChild(p);
-    }
-    state.subjects.forEach(function (sub) {
-      const mine = state.items.filter(function (it) { return it.subject === sub.id; });
-      if (!mine.length) return;
-      const head = document.createElement('div');
-      head.className = 'row-head';
-      head.textContent = sub.name + ' · ' + mine.length;
-      items.appendChild(head);
-      mine.forEach(function (it) {
-        const row = document.createElement('div');
-        row.className = 'row item-row';
-        const main = document.createElement('div');
-        main.className = 'row-main';
-        const b = document.createElement('b');
-        b.textContent = it.text;
-        const sp = document.createElement('span');
-        sp.textContent = [it.chapter, it.tag].filter(Boolean).join(' · ') || '내 문장';
-        main.appendChild(b); main.appendChild(sp);
-        row.appendChild(main);
-        row.appendChild(smallBtn('편집', 'ghost', function () { openItemModal({ id: it.id, mine: true }); }));
-        row.appendChild(smallBtn('삭제', 'ghost danger', function () { askDeleteItem(it); }));
-        items.appendChild(row);
-      });
-    });
-
-    /* 내 용어 */
     const words = $('wordList');
     words.innerHTML = '';
     $('wordTotal').textContent = state.words.length + '개';
+    const topCount = $('setWordCount');
+    if (topCount) topCount.textContent = state.words.length + '개';
     if (!state.words.length) {
       const p = document.createElement('p');
       p.className = 'row-empty';
-      p.textContent = '아직 용어가 없어요. 전공 핵심 용어를 붙여넣어 보세요.';
+      p.textContent = '아직 용어가 없어요. 내 단어를 붙여넣어 보세요.';
       words.appendChild(p);
     }
     state.words.forEach(function (w, i) {
@@ -1708,69 +1362,6 @@
     });
   }
 
-  function askDeleteSubject(sub, n) {
-    confirmDialog('“' + sub.name + '” 과목을 지울까요?',
-      n ? '이 과목의 문장 ' + n + '개도 함께 지워져요.' : '이 과목에는 문장이 없어요.',
-      '지우기', function () {
-        state.subjects = state.subjects.filter(function (x) { return x.id !== sub.id; });
-        state.items = state.items.filter(function (x) { return x.subject !== sub.id; });
-        save(true);
-        fillSubjectSelect();
-        $('mSubject').value = 'all';
-        fillChapters();
-        buildQueue('major', true);
-        refreshManage();
-        toast('과목을 지웠어요');
-        closeModal();
-      });
-  }
-
-  function askDeleteItem(it) {
-    confirmDialog('이 문장을 지울까요?',
-      '“' + it.text.slice(0, 30) + (it.text.length > 30 ? '…' : '') + '”',
-      '지우기', function () {
-        state.items = state.items.filter(function (x) { return x.id !== it.id; });
-        save(true);
-        buildQueue('major', true);
-        refreshManage();
-        toast('문장을 지웠어요');
-        closeModal();
-      });
-  }
-
-  function clearSample() {
-    state.subjects = state.subjects.filter(function (x) { return !x.sample; });
-    state.items = state.items.filter(function (x) { return !x.sample; });
-    state.words = state.words.filter(function (w) { return D.SAMPLE_WORDS.indexOf(w) < 0; });
-    save(true);
-    fillSubjectSelect();
-    $('mSubject').value = 'all';
-    fillChapters();
-    buildQueue('major', true);
-    refreshManage();
-    refreshRainIntro();
-    toast('예시를 지웠어요');
-  }
-
-  function restoreSample() {
-    const sub = D.SAMPLE_SUBJECT;
-    if (!state.subjects.some(function (x) { return x.id === sub.id; })) {
-      state.subjects.unshift({ id: sub.id, name: sub.name, sample: true });
-    }
-    D.SAMPLE_ITEMS.forEach(function (it) {
-      if (!state.items.some(function (x) { return x.text === it.text; })) {
-        state.items.push({ id: uid('i'), subject: sub.id, chapter: it.chapter, tag: it.tag, text: it.text, sample: true });
-      }
-    });
-    save(true);
-    fillSubjectSelect();
-    $('mSubject').value = sub.id;
-    fillChapters();
-    buildQueue('major', true);
-    refreshManage();
-    toast('예시 과목을 다시 담았어요');
-  }
-
   /* ── 데이터 내보내기·가져오기 ────────────────────── */
   function exportData() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
@@ -1790,12 +1381,12 @@
     reader.onload = function () {
       let raw = null;
       try { raw = JSON.parse(String(reader.result)); } catch (e) { raw = null; }
-      if (!raw || !Array.isArray(raw.subjects) || !Array.isArray(raw.items)) {
+      if (!raw || typeof raw !== 'object' || !raw.stats) {
         toast('이 파일은 StudyType 백업 파일이 아니에요');
         return;
       }
       confirmDialog('가져온 데이터로 바꿀까요?',
-        '지금 과목·문장·용어·기록이 파일 내용으로 바뀌어요.', '가져오기', function () {
+        '지금 내 용어·내 문장·기록이 파일 내용으로 바뀌어요.', '가져오기', function () {
           const next = normalize(raw);
           Object.keys(state).forEach(function (k) { delete state[k]; });
           Object.assign(state, next);
@@ -1807,11 +1398,7 @@
           $('rainSet').querySelectorAll('button').forEach(function (b) {
             b.classList.toggle('on', b.dataset.set === state.rainSet);
           });
-          fillSubjectSelect();
-          $('mSubject').value = 'all';
-          fillChapters();
           buildQueue('quote', true);
-          buildQueue('major', true);
           refreshManage();
           refreshRainIntro();
           renderStats();
@@ -1844,47 +1431,6 @@
     box.querySelectorAll('button').forEach(function (b) {
       b.classList.toggle('on', b.dataset[attr] === value);
     });
-  }
-
-  /* 과목 고르는 칸 — withAll 이 false 면 '전체 과목' 없이 과목만 넣습니다 */
-  function fillSubjectSelect(el, withAll) {
-    const target = el || $('mSubject');
-    const keep = target.value;
-    target.innerHTML = '';
-    if (withAll !== false) {
-      const all = document.createElement('option');
-      all.value = 'all';
-      all.textContent = '전체 과목';
-      target.appendChild(all);
-    }
-    state.subjects.forEach(function (sub) {
-      const o = document.createElement('option');
-      o.value = sub.id;
-      o.textContent = sub.name;
-      target.appendChild(o);
-    });
-    if (keep && Array.from(target.options).some(function (o) { return o.value === keep; })) target.value = keep;
-  }
-
-  /* 단원 칸 — 지금 고른 과목의 문장에 실제로 적힌 단원만 보여 줍니다 */
-  function fillChapters() {
-    const subj = $('mSubject').value;
-    const sel = $('mChapter');
-    const keep = sel.value;
-    sel.innerHTML = '<option value="all">전체 단원</option>';
-    const set = [];
-    state.items.forEach(function (it) {
-      if (subj !== 'all' && it.subject !== subj) return;
-      const c = it.chapter || '';
-      if (c && set.indexOf(c) < 0) set.push(c);
-    });
-    set.sort(function (a, b) { return a.localeCompare(b, 'ko', { numeric: true }); });
-    set.forEach(function (c) {
-      const o = document.createElement('option');
-      o.value = c; o.textContent = c;
-      sel.appendChild(o);
-    });
-    if (keep && Array.from(sel.options).some(function (o) { return o.value === keep; })) sel.value = keep;
   }
 
   /* ── 이벤트 연결 ─────────────────────────────────── */
@@ -1974,7 +1520,7 @@
       const act = b.dataset.act || 'start';
       if (act === 'start' || act === 'again') startRain();
       else if (act === 'resume') resumeRain();
-      else if (act === 'addwords') openPasteModal('words');
+      else if (act === 'addwords') openPasteModal();
       else if (act === 'dailyset') {
         syncSeg($('rainSet'), 'set', 'daily');
         state.rainSet = 'daily';
@@ -2008,62 +1554,14 @@
       focusTyping();
     });
 
-    /* 전공 연습 */
-    $('mSubject').addEventListener('change', function () {
-      fillChapters();
-      buildQueue('major', true);
-      focusTypingSoon();
-    });
-    $('mChapter').addEventListener('change', function () {
-      buildQueue('major', true);
-      focusTypingSoon();
-    });
-    $('mPaste').addEventListener('click', function () { openPasteModal('sentences'); });
-    $('mManage').addEventListener('click', function (e) { e.preventDefault(); openManage(); });
-    $('mNext').addEventListener('click', function () { nextSentence('major'); });
-    $('mEmptyAdd').addEventListener('click', function () { openSubjectModal(null); });
-    $('mEmptySample').addEventListener('click', function () { restoreSample(); });
-    $('mBannerNew').addEventListener('click', function () { openSubjectModal(null); });
-    $('mBannerClear').addEventListener('click', function (e) {
-      e.stopPropagation();
-      confirmDialog('예시 문장을 지울까요?', '예시 과목과 예시 용어가 목록에서 사라져요. 내가 넣은 문장은 그대로예요.', '지우기', function () {
-        clearSample();
-        closeModal();
-      });
-    });
-    $('mPad').addEventListener('mousedown', function (e) {
-      if (e.target.closest('button')) return;
-      focusTyping();
-    });
-
     /* 대화상자 */
     $('modalScrim').addEventListener('click', closeModal);
     $('qModalCancel').addEventListener('click', closeModal);
     $('qModalSave').addEventListener('click', saveQuoteModal);
     $('qModalDelete').addEventListener('click', deleteQuoteItem);
-    $('subjectCancel').addEventListener('click', function () {
-      const draft = modal.pasteDraft;
-      modal.pasteDraft = null;
-      if (draft && (draft.text || modal.pasteMode)) {
-        openPasteModal('sentences', null, draft);
-      } else {
-        closeModal();
-      }
-    });
-    $('subjectSave').addEventListener('click', saveSubjectModal);
-    $('subjectName').addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); saveSubjectModal(); }
-    });
     $('pasteCancel').addEventListener('click', closeModal);
     $('pasteSave').addEventListener('click', savePasteModal);
-    $('pasteNewSubject').addEventListener('click', function () {
-      modal.pasteDraft = { text: $('pasteText').value || '', chapter: $('pasteChapter').value || '' };
-      openSubjectModal(null);
-    });
     $('pasteText').addEventListener('input', updatePasteCount);
-    $('itemCancel').addEventListener('click', closeModal);
-    $('itemSave').addEventListener('click', saveItemModal);
-    $('itemDelete').addEventListener('click', deleteItemModal);
     $('confirmCancel').addEventListener('click', function () {
       const back = modal.returnTo;
       modal.returnTo = null;
@@ -2076,20 +1574,17 @@
       modal.returnTo = null;
       if (fn) fn(); else closeModal();
     });
-    ['qModalText', 'itemText'].forEach(function (id) {
-      $(id).addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-          e.preventDefault();
-          if (id === 'qModalText') saveQuoteModal(); else saveItemModal();
-        }
-      });
+    $('qModalText').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        saveQuoteModal();
+      }
     });
 
-    /* 목록 관리 시트 */
+    /* 내 용어 관리 시트 */
     $('manageClose').addEventListener('click', preventDefaultAnd(closeSheet));
-    $('subjAdd').addEventListener('click', function () { openSubjectModal(null); });
-    $('itemAdd').addEventListener('click', function () { openPasteModal('sentences'); });
-    $('wordAdd').addEventListener('click', function () { openPasteModal('words'); });
+    $('manageWords').addEventListener('click', function () { openManage(); });
+    $('wordAdd').addEventListener('click', function () { openPasteModal(); });
 
     /* 데이터 백업 */
     $('dataExport').addEventListener('click', exportData);
@@ -2104,7 +1599,7 @@
     document.addEventListener('mouseup', function (e) {
       if (anyDialog()) return;
       if (e.target.closest('input, textarea, select, .modal, .sheet, .topbar')) return;
-      if (activeView === 'quote' || activeView === 'major' || (activeView === 'rain' && rain.running)) {
+      if (activeView === 'quote' || (activeView === 'rain' && rain.running)) {
         if (e.target.closest('.pad, .field, .typebar, .toolrow')) focusTyping();
       }
     });
@@ -2114,7 +1609,7 @@
       if (activeView === 'rain' && rain.running && !rain.paused && !rain.over) pauseRain(true);
     });
     window.addEventListener('focus', function () {
-      if (activeView === 'quote' || activeView === 'major' || (activeView === 'rain' && rain.running && !rain.paused)) focusTyping();
+      if (activeView === 'quote' || (activeView === 'rain' && rain.running && !rain.paused)) focusTyping();
     });
 
     document.addEventListener('keydown', function (e) {
@@ -2140,7 +1635,7 @@
     if (DESKTOP && DESKTOP.onFocused) {
       DESKTOP.onFocused(function () {
         if (anyDialog()) return;
-        if (activeView === 'quote' || activeView === 'major' || (activeView === 'rain' && rain.running && !rain.paused)) {
+        if (activeView === 'quote' || (activeView === 'rain' && rain.running && !rain.paused)) {
           focusTyping();
         }
       });
@@ -2186,10 +1681,7 @@
     drawLives();
     renderRainTyped();
     updateChrome();
-    fillSubjectSelect();
-    fillChapters();
     buildQueue('quote', true);
-    buildQueue('major', true);
     refreshManage();
     updateHint();
     bind();
